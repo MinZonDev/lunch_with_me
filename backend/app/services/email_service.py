@@ -4,6 +4,7 @@ import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime
+from html import escape
 from zoneinfo import ZoneInfo
 
 from app.core.config import settings
@@ -282,28 +283,47 @@ def send_withdrawal_result(full_name: str, email: str, amount: int, done: bool, 
     _send(email, subject, html)
 
 
-def send_pickup_announcement(email: str, full_name: str, order_date: str, order_name: str | None,
-                             picker_names: list[str], is_picker: bool, frontend_url: str):
-    """Thông báo hôm nay ai đi lấy cơm."""
-    from html import escape
-
-    who = ", ".join(escape(n) for n in picker_names)
-    menu = f" ({escape(order_name)})" if order_name else ""
-    if is_picker:
-        subject = f"🥡 Hôm nay bạn đi lấy cơm{menu} - {order_date}"
-        headline = '<p style="font-size:1.1em">🎯 Bạn đã được chọn <strong style="color:#ff8c42">đi lấy cơm</strong> hôm nay!</p>'
-    else:
-        subject = f"🥡 Người lấy cơm hôm nay{menu} - {order_date}"
-        headline = ""
-    html = f"""
+def _pickup_email_html(full_name: str, body: str, order_url: str) -> str:
+    return f"""
     <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#1a1a2e;color:#f0f0f5;padding:32px;border-radius:16px">
       <h2 style="color:#ff8c42;margin:0 0 16px">🍱 Lunch With Me</h2>
       <p>Xin chào <strong>{escape(full_name)}</strong>,</p>
-      {headline}
-      <p>Người lấy cơm ngày <strong>{order_date}</strong>{menu}: <strong style="color:#ffe66d">{who}</strong></p>
-      <a href="{frontend_url}" style="display:inline-block;background:#ff8c42;color:#fff;padding:11px 24px;border-radius:8px;text-decoration:none;font-weight:700">
+      {body}
+      <a href="{escape(order_url)}" style="display:inline-block;background:#ff8c42;color:#fff;padding:11px 24px;border-radius:8px;text-decoration:none;font-weight:700">
         Xem order →
       </a>
     </div>
     """
-    _send(email, subject, html)
+
+
+def send_pickup_announcement(email: str, full_name: str, order_date: str, order_name: str | None,
+                             picker_names: list[str], is_picker: bool, frontend_url: str) -> bool:
+    """Thông báo hôm nay ai đi lấy cơm."""
+    who = ", ".join(escape(n) for n in picker_names)
+    menu = f" ({' '.join(order_name.splitlines())})" if order_name else ""
+    date_suffix = f" - {order_date}" if order_date else ""
+    date_html = f" ngày <strong>{escape(order_date)}</strong>" if order_date else ""
+    if is_picker:
+        subject = f"🥡 Hôm nay bạn đi lấy cơm{menu}{date_suffix}"
+        headline = '<p style="font-size:1.1em">🎯 Bạn đã được chọn <strong style="color:#ff8c42">đi lấy cơm</strong> hôm nay!</p>'
+    else:
+        subject = f"🥡 Người lấy cơm hôm nay{menu}{date_suffix}"
+        headline = ""
+    body = f'{headline}<p>Người lấy cơm{date_html}{escape(menu)}: <strong style="color:#ffe66d">{who}</strong></p>'
+    return _send(email, subject, _pickup_email_html(full_name, body, frontend_url))
+
+
+def send_pickup_session_update(email: str, full_name: str, order_date: str, order_name: str | None,
+                               event: str, order_url: str) -> bool:
+    subject, headline, message = {
+        "invite": ("🎡 Mời quay người lấy cơm", "Vòng quay chọn người lấy cơm đã mở.",
+                   "Bạn có một lượt quay. Bấm nút bên dưới để vào vòng quay."),
+        "cancel": ("⛔ Đã hủy phiên người lấy cơm", "Phiên vòng quay chọn người lấy cơm đã bị hủy.",
+                   "Bạn có thể mở đơn để xem thông tin mới nhất."),
+    }[event]
+    menu = f" ({' '.join(order_name.splitlines())})" if order_name else ""
+    date_suffix = f" - {order_date}" if order_date else ""
+    date_html = f" ngày <strong>{escape(order_date)}</strong>" if order_date else ""
+    order_html = f"<p>Đơn cơm{escape(menu)}{date_html}.</p>" if menu or date_html else ""
+    body = f'<p style="font-size:1.1em"><strong style="color:#ff8c42">{headline}</strong></p>{order_html}<p>{message}</p>'
+    return _send(email, f"{subject}{menu}{date_suffix}", _pickup_email_html(full_name, body, order_url))

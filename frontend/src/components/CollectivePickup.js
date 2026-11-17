@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { collectivePickupAPI } from '@/lib/api';
 import { isAdmin } from '@/lib/auth';
 import PickupWheel from './PickupWheel';
@@ -9,14 +9,20 @@ const LABELS = { random: 'Đang quay', ready: 'Chờ admin chốt', finalized: '
 
 export default function CollectivePickup({ order, currentMemberId, onChanged, addToast, onMethod }) {
   const [data, setData] = useState(null), [error, setError] = useState('');
-  const [busy, setBusy] = useState(false), [wheel, setWheel] = useState(false);
+  const [busy, setBusy] = useState(false), [wheel, setWheel] = useState(null);
   const [historyData, setHistoryData] = useState(null);
   const history = historyData?.orderId === order.id ? historyData.items : null;
   const locked = useRef(false);
+  const skipDialog = useRef(null);
+  const skipDialogTitle = useId();
+  const progressVersion = useRef(0);
   const admin = isAdmin();
   const refresh = useCallback(async () => {
+    const version = progressVersion.current;
     const next = await collectivePickupAPI.get(order.id);
-    setData(next); setError(''); onMethod(next.method);
+    if (version === progressVersion.current) {
+      setData(next); setError(''); onMethod(next.method);
+    }
     return next;
   }, [order.id, onMethod]);
   useEffect(() => {
@@ -24,9 +30,10 @@ export default function CollectivePickup({ order, currentMemberId, onChanged, ad
     const load = async () => {
       if (fetching) return;
       fetching = true;
+      const version = progressVersion.current;
       try {
         const next = await collectivePickupAPI.get(order.id);
-        if (active) { setData(next); setError(''); onMethod(next.method); }
+        if (active && version === progressVersion.current) { setData(next); setError(''); onMethod(next.method); }
       } catch (err) { if (active) setError(err.message); }
       finally { fetching = false; }
     };
@@ -57,10 +64,17 @@ export default function CollectivePickup({ order, currentMemberId, onChanged, ad
     } catch (err) { addToast(err.message, 'error'); }
     finally { locked.current = false; setBusy(false); }
   };
-  const spin = async () => {
-    const result = await collectivePickupAPI.action(order.id, session.id, 'spin');
-    // Keep this wheel mounted while the saved result is animated.
-    return result.participants.find(p => p.id === result.votes[String(currentMemberId)]);
+  const spin = async (signal) => {
+    const turn = await collectivePickupAPI.action(order.id, wheel.sessionId, wheel.action, signal);
+    const winner = session.participants.find(p => p.id === turn.winner_id);
+    if (!winner) throw new Error('Không tìm thấy kết quả quay của bạn.');
+    return { winner, spinId: turn.spin_id };
+  };
+  const finishSpin = async (spinId, signal) => {
+    const result = await collectivePickupAPI.finishSpin(order.id, wheel.sessionId, spinId, signal);
+    if (signal.aborted) return;
+    progressVersion.current += 1;
+    setData(current => current?.session?.id === result.id ? { ...current, session: result } : current);
   };
   const event = session?.status === 'finalized' ? 'result' : session?.status === 'cancelled' ? 'cancel' : 'invite';
   return <>
@@ -116,11 +130,22 @@ export default function CollectivePickup({ order, currentMemberId, onChanged, ad
       {session.status === 'finalized' && <p className="session-result" role="status">🥡 Người lấy cơm: <strong>{session.participants.filter(p => session.selected_ids.includes(p.id)).map(p => p.name).join(', ')}</strong></p>}
       <div className="session-actions">
         {participant && !mine && !skipped && session.status === 'random' && <>
-          <button className="btn btn-primary" disabled={busy} onClick={() => setWheel(true)}>🎡 Mở vòng quay</button>
-          <button className="btn btn-secondary" disabled={busy} onClick={() => action('skip', 'Bỏ lượt duy nhất của bạn? Bạn vẫn có thể bị người khác quay trúng.')}>Không muốn quay</button>
+          <button className="btn btn-primary" disabled={busy} onClick={() => setWheel({ sessionId, action: 'spin' })}>🎡 Mở vòng quay</button>
+          <button className="btn btn-secondary" disabled={busy} onClick={() => skipDialog.current?.showModal()}>Không muốn quay</button>
+          <dialog key={sessionId} ref={skipDialog} className="skip-dialog" aria-labelledby={skipDialogTitle}>
+            <div className="skip-dialog-icon" aria-hidden="true">🎡</div>
+            <h3 id={skipDialogTitle}>Bạn không muốn quay?</h3>
+            <form method="dialog" className="skip-dialog-actions">
+              <button type="submit" className="btn skip-dialog-cancel">Hủy</button>
+              <button type="button" className="btn btn-primary" onClick={() => {
+                skipDialog.current?.close();
+                setWheel({ sessionId, action: 'skip' });
+              }}>Không quay</button>
+            </form>
+          </dialog>
         </>}
-        {mine && session.status !== 'cancelled' && <button className="btn btn-secondary" onClick={() => setWheel(true)}>Xem kết quả của tôi</button>}
-        {admin && ['random', 'ready'].includes(session.status) && <button className="btn btn-primary" disabled={busy || !Object.keys(session.votes).length} onClick={() => action('finalize', 'Chốt người lấy cơm theo số lượt bị quay trúng? Các lượt chưa dùng sẽ bị khóa; cùng số lượt sẽ được random.')}>Chốt kết quả</button>}
+        {mine && session.status !== 'cancelled' && <button className="btn btn-secondary" onClick={() => setWheel({ sessionId, action: 'spin' })}>Xem kết quả của tôi</button>}
+        {admin && ['random', 'ready'].includes(session.status) && <button className="btn btn-primary" disabled={busy} onClick={() => action('finalize', 'Chốt người lấy cơm? Hệ thống ưu tiên người chưa quay và chọn ngẫu nhiên nếu nhóm này đông hơn số suất. Các suất còn lại chọn theo số lượt bị quay trúng, đồng điểm thì chọn ngẫu nhiên. Các lượt chưa dùng sẽ bị khóa.')}>Chốt kết quả</button>}
         {admin && session.status !== 'cancelled' && <>
           <button className="btn session-cancel" disabled={busy} onClick={() => action('cancel', 'Hủy phiên và phân công hiện tại?')}>Hủy phiên</button>
           <button className="btn cancel-outline" disabled={busy} onClick={() => action('legacy', 'Hủy phiên và đổi sang admin random?')}>Đổi sang admin random</button>
@@ -155,8 +180,9 @@ export default function CollectivePickup({ order, currentMemberId, onChanged, ad
         })}
       </div>
     </details>}
-    {wheel && session && session.status !== 'cancelled' && <PickupWheel participants={session.participants} savedResult={mine ? session.participants.find(p => p.id === mine) : null}
-      onSpin={spin} onClose={() => { setWheel(false); refresh().catch(e => setError(e.message)); }} />}
+    {wheel && session?.id === wheel.sessionId && session.status !== 'cancelled' && <PickupWheel key={session.id} participants={session.participants} autoSpin={wheel.action === 'skip'}
+      savedResult={wheel.action === 'spin' && mine ? session.participants.find(p => p.id === mine) : null}
+      onSpin={spin} onFinishSpin={finishSpin} onClose={() => { setWheel(null); refresh().then(() => onChanged()).catch(e => setError(e.message)); }} />}
     <style jsx>{`
       .session-history { border: 1px solid rgba(255, 255, 255, .075); border-radius: 16px; background: var(--bg-card, #1a1a2e); overflow: hidden; }
       .history-summary { display: flex; align-items: center; gap: 12px; padding: 18px 22px; cursor: pointer; list-style: none; }
@@ -228,6 +254,43 @@ export default function CollectivePickup({ order, currentMemberId, onChanged, ad
       .session-result { padding: 14px 16px; border-radius: 12px; background: rgba(100, 220, 180, .08); border: 1px solid rgba(100, 220, 180, .15); line-height: 1.6; }
       .session-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 22px; padding-top: 18px; border-top: 1px solid rgba(255, 255, 255, .065); }
       .session-actions .btn { min-height: 40px; border-radius: 10px; font-size: .8rem; }
+      .skip-dialog {
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        width: min(392px, calc(100% - 32px));
+        height: fit-content;
+        max-height: calc(100dvh - 32px);
+        padding: clamp(20px, 6vw, 32px);
+        border: 1px solid rgba(255, 186, 122, .27);
+        border-radius: 24px;
+        background: radial-gradient(ellipse at 50% 0, #392a3d, #1c1b2b 72%);
+        color: var(--text-primary);
+        box-shadow: 0 28px 72px #0008, inset 0 1px 0 #ffffff12;
+        text-align: center;
+      }
+      .skip-dialog[open] { animation: skip-dialog-enter .2s ease-out; }
+      .skip-dialog::backdrop { background: rgba(8, 9, 18, .72); backdrop-filter: blur(5px); }
+      .skip-dialog-icon {
+        display: grid;
+        place-items: center;
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 16px;
+        border: 1px solid #ffbd793d;
+        border-radius: 20px;
+        background: linear-gradient(145deg, #ffb46724, #ff8c420a);
+        box-shadow: 0 6px 26px #ff9a4a17;
+        font-size: 30px;
+      }
+      .skip-dialog h3 { margin: 0 0 24px; font-size: clamp(1.15rem, 5vw, 1.4rem); line-height: 1.3; }
+      .skip-dialog-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+      .skip-dialog-actions .btn { justify-content: center; min-height: 46px; padding-inline: 8px; }
+      .skip-dialog-actions .btn:focus-visible { outline: 2px solid #ffd2a3; outline-offset: 3px; }
+      .skip-dialog-cancel { color: #fff; background: #b52d43; border: 1px solid #dc4960; }
+      .skip-dialog-cancel:hover { background: #cf3550; }
+      @keyframes skip-dialog-enter { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+      @media (prefers-reduced-motion: reduce) { .skip-dialog[open] { animation: none; } }
       .session-cancel { background: #b52d43; color: #fff; border: 1px solid #dc4960; }
       .session-cancel:hover:not(:disabled) { background: #cf3550; border-color: #f0798c; }
       .session-cancel:focus-visible { outline: 2px solid #fda4af; outline-offset: 3px; }

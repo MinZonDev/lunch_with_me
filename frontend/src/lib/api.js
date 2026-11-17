@@ -115,7 +115,13 @@ export const collectivePickupAPI = {
   get: (id) => fetchAPI(`/api/orders/${id}/collective-pickup`, { signal: AbortSignal.timeout(20000) }),
   history: (id) => fetchAPI(`/api/orders/${id}/collective-pickup/history`, { signal: AbortSignal.timeout(20000) }),
   open: (id) => fetchAPI(`/api/orders/${id}/collective-pickup`, { method: 'POST', signal: AbortSignal.timeout(20000) }),
-  action: (id, session, action) => fetchAPI(`/api/orders/${id}/collective-pickup/${session}/${action}`, { method: 'POST', signal: AbortSignal.timeout(20000) }),
+  action: (id, session, action, signal) => fetchAPI(`/api/orders/${id}/collective-pickup/${session}/${action}`, {
+    method: 'POST', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
+  }),
+  finishSpin: (id, session, spinId, signal) => fetchAPI(`/api/orders/${id}/collective-pickup/${session}/finish-spin`, {
+    method: 'POST', body: JSON.stringify({ spin_id: spinId }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+  }),
   retry: (id, session, event) => fetchAPI(`/api/orders/${id}/collective-pickup/${session}/notifications/${event}`, { method: 'POST', signal: AbortSignal.timeout(20000) }),
 };
 

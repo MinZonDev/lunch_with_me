@@ -31,3 +31,12 @@ class PickupSession(BaseModel):
 class PickupState(BaseModel):
     method: Literal['legacy', 'collective']
     session: PickupSession | None
+
+
+class PickupSpin(BaseModel):
+    winner_id: int
+    spin_id: str | None
+
+
+class FinishPickupSpin(BaseModel):
+    spin_id: str

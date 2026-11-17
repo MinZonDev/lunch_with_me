@@ -1,7 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends
 from app.core.auth import get_current_user, get_current_admin
 from app.database import get_db
-from app.collective_schemas import PickupSession, PickupState
+from app.collective_schemas import FinishPickupSpin, PickupSession, PickupSpin, PickupState
 from app.services import collective_pickup as service
 
 router = APIRouter(prefix='/api/orders/{order_id}/collective-pickup', tags=['collective pickup'])
@@ -37,21 +37,21 @@ def open_session(order_id: int, background: BackgroundTasks, db=Depends(get_db),
     return result
 
 
-@router.post('/{session_id}/spin', response_model=PickupSession, response_model_exclude_none=True)
-def spin(order_id: int, session_id: str, background: BackgroundTasks,
-         db=Depends(get_db), user=Depends(get_current_user)):
-    result = service.transition(db, order_id, session_id, 'spin', user.id, getattr(user, 'member_id', None))
-    if result['status'] == 'finalized':
-        background.add_task(service.notify, db, session_id, 'result')
-    if user.role != 'admin':
-        result.pop('notifications', None)
-    return result
+@router.post('/{session_id}/spin', response_model=PickupSpin)
+def spin(order_id: int, session_id: str, db=Depends(get_db), user=Depends(get_current_user)):
+    return service.transition(db, order_id, session_id, 'spin', user.id, getattr(user, 'member_id', None))
 
 
-@router.post('/{session_id}/skip', response_model=PickupSession, response_model_exclude_none=True)
-def skip(order_id: int, session_id: str, background: BackgroundTasks,
-         db=Depends(get_db), user=Depends(get_current_user)):
-    result = service.transition(db, order_id, session_id, 'skip', user.id, getattr(user, 'member_id', None))
+@router.post('/{session_id}/skip', response_model=PickupSpin)
+def skip(order_id: int, session_id: str, db=Depends(get_db), user=Depends(get_current_user)):
+    return service.transition(db, order_id, session_id, 'skip', user.id, getattr(user, 'member_id', None))
+
+
+@router.post('/{session_id}/finish-spin', response_model=PickupSession, response_model_exclude_none=True)
+def finish_spin(order_id: int, session_id: str, body: FinishPickupSpin, background: BackgroundTasks,
+                db=Depends(get_db), user=Depends(get_current_user)):
+    result = service.transition(db, order_id, session_id, 'finish_spin', user.id,
+                                getattr(user, 'member_id', None), spin_id=body.spin_id)
     if result['status'] == 'finalized':
         background.add_task(service.notify, db, session_id, 'result')
     if user.role != 'admin':

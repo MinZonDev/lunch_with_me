@@ -1,13 +1,16 @@
 """Free collective pickup sessions. All state transitions share the order lock."""
 import random
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import HTTPException
 from firebase_admin import firestore
 
 from app.services.pickup import _eater_ids
+
+SPIN_DURATION = timedelta(seconds=10)
+SPIN_EXPIRY = timedelta(minutes=5)
 
 
 def now():
@@ -30,8 +33,9 @@ def view(session):
     if not session:
         return None
     points = Counter(session['votes'].values())
-    return {**session, 'scores': {str(p['id']): points.get(p['id'], 0)
-                                for p in session['participants']}}
+    public = {key: value for key, value in session.items() if key != 'pending_spins'}
+    return {**public, 'scores': {str(p['id']): points.get(p['id'], 0)
+                               for p in session['participants']}}
 
 
 def get(db, oid):
@@ -79,7 +83,7 @@ def open_session(db, oid, actor):
     return view(new)
 
 
-def transition(db, oid, sid, action, actor, member_id=None, rng=None):
+def transition(db, oid, sid, action, actor, member_id=None, rng=None, *, spin_id=None):
     ref, _ = require_order(db, oid)
     sref = session_ref(db, sid)
     rng = rng or random.SystemRandom()
@@ -98,16 +102,22 @@ def transition(db, oid, sid, action, actor, member_id=None, rng=None):
         if state['status'] == 'cancelled' and action not in ('cancel', 'legacy'):
             raise HTTPException(409, 'Phiên đã hủy')
         votes = dict(state['votes'])
-        skipped = list(state['skipped'])
+        skipped = set(state['skipped'])
         ids = [p['id'] for p in state['participants']]
         key = str(member_id)
 
         def finalize(finalized_by):
             points = Counter(votes.values())
+            unspun = []
             groups = {}
             for mid in ids:
-                groups.setdefault(points[mid], []).append(mid)
-            ranked, audit = [], []
+                if str(mid) not in votes and mid not in skipped:
+                    unspun.append(mid)
+                else:
+                    groups.setdefault(points[mid], []).append(mid)
+            rng.shuffle(unspun)
+            ranked = list(unspun)
+            audit = [{'reason': 'unspun', 'random_order': unspun}] if unspun else []
             for score in sorted(groups, reverse=True):
                 group = groups[score][:]
                 rng.shuffle(group)
@@ -115,29 +125,38 @@ def transition(db, oid, sid, action, actor, member_id=None, rng=None):
                 audit.append({'score': score, 'random_order': group})
             chosen = ranked[:min(max(order.get('pickup_count') or 1, 1), len(ids))]
             names = {p['id']: p['name'] for p in state['participants']}
-            state.update(status='finalized', selected_ids=chosen, ranking=audit,
+            state.update(status='finalized', selected_ids=chosen, ranking=audit, pending_spins={},
                          finalized_at=now(), finalized_by=finalized_by)
             tx.update(ref, {'pickup_member_ids': chosen,
                             'pickup_names': [names[mid] for mid in chosen],
                             'pickup_picked_at': state['finalized_at']})
 
-        if action in ('spin', 'skip'):
+        if action in ('spin', 'skip', 'finish_spin'):
             if member_id not in ids:
                 raise HTTPException(403, 'Bạn không thuộc danh sách tham gia phiên')
-            # A repeated request returns the stored result, never creates another turn.
-            if action == 'spin' and key in votes:
-                return view(state)
-            if action == 'skip' and member_id in skipped:
-                return view(state)
+            if key in votes:
+                if action == 'finish_spin':
+                    return view(state)
+                return {'winner_id': votes[key], 'spin_id': None}
             if state['status'] != 'random':
                 raise HTTPException(409, 'Phiên không còn nhận lượt quay')
-            if key in votes or member_id in skipped:
-                raise HTTPException(409, 'Bạn đã sử dụng hoặc bỏ lượt')
-            if action == 'spin':
-                votes[key] = rng.choice(ids)
-            else:
-                skipped.append(member_id)
-            state.update(votes=votes, skipped=skipped)
+            if member_id in skipped:
+                raise HTTPException(409, 'Bạn đã bỏ lượt')
+            pending = dict(state.get('pending_spins', {}))
+            current_time = now()
+            if action != 'finish_spin':
+                winner = member_id if action == 'skip' else rng.choice(ids)
+                turn = {'spin_id': uuid4().hex, 'winner_id': winner, 'started_at': current_time}
+                pending[key] = turn
+                tx.update(sref, {'pending_spins': pending})
+                return {'winner_id': winner, 'spin_id': turn['spin_id']}
+            turn = pending.get(key)
+            if not turn or turn['spin_id'] != spin_id or current_time >= turn['started_at'] + SPIN_EXPIRY:
+                raise HTTPException(409, 'Lượt quay đã hết hạn hoặc được bắt đầu lại')
+            if current_time < turn['started_at'] + SPIN_DURATION:
+                raise HTTPException(409, 'Vòng quay chưa kết thúc')
+            votes[key] = pending.pop(key)['winner_id']
+            state.update(votes=votes, pending_spins=pending)
             if len(votes) + len(skipped) == len(ids):
                 # The final participant completes the session. Finalize in this
                 # transaction so a concurrent turn cannot slip in afterwards.
@@ -153,11 +172,11 @@ def transition(db, oid, sid, action, actor, member_id=None, rng=None):
         elif action == 'finalize':
             if state['status'] == 'finalized':
                 return view(state)
-            if state['status'] not in ('random', 'ready') or not votes:
-                raise HTTPException(409, 'Cần ít nhất một kết quả quay để chốt')
+            if state['status'] not in ('random', 'ready'):
+                raise HTTPException(409, 'Phiên không thể chốt kết quả')
             finalize(actor)
         elif action in ('cancel', 'legacy'):
-            state.update(status='cancelled', cancelled_at=now(), cancelled_by=actor)
+            state.update(status='cancelled', cancelled_at=now(), cancelled_by=actor, pending_spins={})
             tx.update(ref, {'pickup_method': 'legacy' if action == 'legacy' else 'collective',
                             'pickup_member_ids': [], 'pickup_names': [], 'pickup_picked_at': None})
         else:
@@ -173,17 +192,26 @@ def transition(db, oid, sid, action, actor, member_id=None, rng=None):
 def notify(db, sid, event):
     """Persist per-recipient delivery state; retry failures without resending successes."""
     import logging
-    from html import escape
     from app.core.config import settings
-    from app.services.email_service import _send
+    from app.services.email_service import send_pickup_announcement, send_pickup_session_update
+
     ref = session_ref(db, sid)
     state = ref.get().to_dict()
-    ids = {p['id'] for p in state['participants']}
+    oid = state['order_id']
+    order = db.collection('daily_orders').document(str(oid)).get().to_dict() or {}
+    try:
+        order_date = date.fromisoformat(str(order.get('order_date'))).strftime('%d/%m/%Y')
+    except ValueError:
+        order_date = ''
+    order_name = order.get('name')
+    order_url = f"{settings.frontend_url.rstrip('/')}/order/{oid}"
+    participants = {p['id']: p['name'] for p in state['participants']}
+    selected_ids = set(state['selected_ids'])
+    picker_names = [name for mid, name in participants.items() if mid in selected_ids]
     users = [s.to_dict() for s in db.collection('users').where('is_active', '==', True).stream()]
-    labels = {'invite': 'Mời quay người lấy cơm', 'result': 'Kết quả người lấy cơm',
-              'cancel': 'Đã hủy phiên người lấy cơm'}
     for user in users:
-        if user.get('member_id') not in ids or not user.get('email'):
+        mid = user.get('member_id')
+        if mid not in participants or not user.get('email'):
             continue
         key = f"{event}_{user['id']}"
 
@@ -205,12 +233,17 @@ def notify(db, sid, event):
             return True
         if not claim(db.transaction()):
             continue
-        names = ', '.join(p['name'] for p in state['participants'] if p['id'] in state['selected_ids'])
-        body = (f'<p>{escape(labels[event])}</p><p>{escape(names) if event == "result" else ""}</p>'
-                f'<a href="{escape(settings.frontend_url, quote=True)}/order/{state["order_id"]}">Xem order</a>')
         try:
-            status = 'skipped' if not settings.smtp_user or not settings.smtp_password else (
-                'sent' if _send(user['email'], labels[event], body) else 'failed')
+            full_name = user.get('full_name') or participants[mid]
+            if not settings.smtp_user or not settings.smtp_password:
+                status = 'skipped'
+            elif event == 'result':
+                sent = send_pickup_announcement(user['email'], full_name, order_date, order_name,
+                                                picker_names, mid in selected_ids, order_url)
+                status = 'sent' if sent else 'failed'
+            else:
+                sent = send_pickup_session_update(user['email'], full_name, order_date, order_name, event, order_url)
+                status = 'sent' if sent else 'failed'
         except Exception:
             logging.getLogger(__name__).exception('Collective pickup email failed')
             status = 'failed'

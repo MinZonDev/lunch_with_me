@@ -90,6 +90,7 @@ export const ordersAPI = {
     const searchParams = new URLSearchParams();
     if (params.start_date) searchParams.set('start_date', params.start_date);
     if (params.end_date) searchParams.set('end_date', params.end_date);
+    if (params.status) searchParams.set('status', params.status);
     if (params.limit) searchParams.set('limit', params.limit);
     if (params.cursor) searchParams.set('cursor', params.cursor);
     const qs = searchParams.toString();

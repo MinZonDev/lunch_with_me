@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from google.cloud.firestore import Query as FsQuery
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from app.core.auth import get_current_user, get_current_admin, get_order_manager
@@ -210,6 +211,7 @@ def sync_payer_credit(db, order: dict) -> None:
 def list_orders(
     start_date: date | None = None,
     end_date: date | None = None,
+    status: Literal["open", "locked", "finalized"] | None = None,
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None, description="next_cursor của trang trước"),
     db=Depends(get_db),
@@ -224,7 +226,17 @@ def list_orders(
     q = q.order_by("order_date", direction=FsQuery.DESCENDING).order_by("id", direction=FsQuery.DESCENDING)
     if cursor:
         q = q.start_after(_decode_cursor(cursor))
-    docs = [s.to_dict() for s in q.limit(limit + 1).stream()]
+    if status is None:
+        docs = [s.to_dict() for s in q.limit(limit + 1).stream()]
+    else:
+        # Filtered while streaming: a where() on status would need another composite index
+        docs = []
+        for snap in q.stream():
+            o = snap.to_dict()
+            if o["status"] == status:
+                docs.append(o)
+                if len(docs) > limit:
+                    break
 
     has_more = len(docs) > limit
     docs = docs[:limit]

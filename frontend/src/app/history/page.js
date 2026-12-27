@@ -1,53 +1,50 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ordersAPI, formatMoney } from '@/lib/api';
+import { useToast } from '@/components/Toast';
 import Link from 'next/link';
 
 const MONTHS_VI = ['', 'Th1', 'Th2', 'Th3', 'Th4', 'Th5', 'Th6', 'Th7', 'Th8', 'Th9', 'Th10', 'Th11', 'Th12'];
 
 const PAGE_SIZE = 20;
 
+const FILTERS = [
+  { value: '', label: 'Tất cả' },
+  { value: 'open', label: '🟢 Đang mở' },
+  { value: 'locked', label: '🟡 Đã khóa' },
+  { value: 'finalized', label: '🔴 Đã chốt' },
+];
+
 export default function HistoryPage() {
+  const addToast = useToast();
   const [orders, setOrders] = useState([]);
   const [stats, setStats] = useState({ total_orders: 0, finalized_count: 0, total_spent: 0 });
+  const [status, setStatus] = useState(''); // '' = all
   const [nextCursor, setNextCursor] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const latestRequest = useRef(0); // drops responses of a filter the user already left
 
-  const fetchOrders = useCallback(async () => {
+  const fetchPage = useCallback(async (statusFilter, cursor = null) => {
+    const request = ++latestRequest.current;
+    setFetching(true);
     try {
-      const [page, statsData] = await Promise.all([
-        ordersAPI.list({ limit: PAGE_SIZE }),
-        ordersAPI.stats(),
-      ]);
-      setOrders(page.items);
-      setNextCursor(page.next_cursor);
-      setStats(statsData);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchOrders();
-  }, [fetchOrders]);
-
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = await ordersAPI.list({ limit: PAGE_SIZE, cursor: nextCursor });
-      setOrders(prev => [...prev, ...page.items]);
+      const page = await ordersAPI.list({ limit: PAGE_SIZE, status: statusFilter, cursor });
+      if (request !== latestRequest.current) return;
+      setOrders(prev => (cursor ? [...prev, ...page.items] : page.items));
       setNextCursor(page.next_cursor);
     } catch (err) {
-      console.error(err);
+      if (request !== latestRequest.current) return;
+      addToast(err.message, 'error');
+      if (!cursor) { setOrders([]); setNextCursor(null); }
     } finally {
-      setLoadingMore(false);
+      if (request === latestRequest.current) { setFetching(false); setLoading(false); }
     }
-  };
+  }, [addToast]);
+
+  useEffect(() => { ordersAPI.stats().then(setStats).catch(console.error); }, []);
+  useEffect(() => { fetchPage(status); }, [fetchPage, status]);
 
   if (loading) {
     return <div className="loading-spinner"><div className="spinner" /></div>;
@@ -103,7 +100,22 @@ export default function HistoryPage() {
         </div>
       </div>
 
-      {orders.length === 0 ? (
+      <div className="tabs">
+        {FILTERS.map(f => (
+          <button key={f.value} className={`tab ${status === f.value ? 'active' : ''}`}
+            aria-pressed={status === f.value} onClick={() => setStatus(f.value)}>
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ opacity: fetching ? 0.5 : 1 }} aria-busy={fetching}>
+      {orders.length === 0 && status ? (
+        <div className="empty-state">
+          <div className="empty-icon">🔍</div>
+          <h3>{fetching ? 'Đang tải...' : 'Không có order nào ở trạng thái này'}</h3>
+        </div>
+      ) : orders.length === 0 ? (
         <div className="empty-state">
           <div className="empty-icon">📋</div>
           <h3>Chưa có order nào</h3>
@@ -156,11 +168,12 @@ export default function HistoryPage() {
           );
         })
       )}
+      </div>
 
       {nextCursor && (
         <div className="flex" style={{ justifyContent: 'center' }}>
-          <button className="btn btn-secondary" onClick={loadMore} disabled={loadingMore}>
-            {loadingMore ? '⏳ Đang tải...' : 'Tải thêm'}
+          <button className="btn btn-secondary" onClick={() => fetchPage(status, nextCursor)} disabled={fetching}>
+            {fetching ? '⏳ Đang tải...' : 'Tải thêm'}
           </button>
         </div>
       )}

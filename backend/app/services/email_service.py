@@ -92,11 +92,13 @@ def _vietqr_url(bank_id: str, account: str, account_name: str, amount: int = 0, 
     return base + "?" + urllib.parse.urlencode(params)
 
 
-def send_debt_reminder(full_name: str, email: str, balance: int, frontend_url: str):
-    """Nhắc thành viên nạp tiền vì đang nợ."""
+def send_debt_reminder(full_name: str, email: str, balance: int, frontend_url: str,
+                       account: dict | None = None):
+    """Nhắc thành viên nạp tiền vì đang nợ. account: tài khoản nhận tiền (None = mặc định)."""
     intro = (f'Bạn hiện đang <strong style="color:#ff6b6b;font-size:1.1em">nợ {abs(balance) * 1000:,} đ</strong> '
              'tiền cơm. Vui lòng làm theo 2 bước bên dưới.')
-    _send(email, "⚠️ Nhắc nợ tiền cơm - Lunch With Me", _debt_payment_html(full_name, balance, frontend_url, intro))
+    _send(email, "⚠️ Nhắc nợ tiền cơm - Lunch With Me",
+          _debt_payment_html(full_name, balance, frontend_url, intro, account))
 
 
 def send_blacklist_notice(full_name: str, email: str, balance: int, frontend_url: str):
@@ -109,11 +111,16 @@ def send_blacklist_notice(full_name: str, email: str, balance: int, frontend_url
           _debt_payment_html(full_name, balance, frontend_url, intro))
 
 
-def _debt_payment_html(full_name: str, balance: int, frontend_url: str, intro: str) -> str:
+def _debt_payment_html(full_name: str, balance: int, frontend_url: str, intro: str,
+                       account: dict | None = None) -> str:
     """Email body: greeting + intro, then QR / bank details and the deposit-request step."""
-    from app.core.config import settings as cfg
+    from html import escape
+    from app.services.bank_qr import default_account
+
+    account = account or default_account()
     transfer_info = f"{full_name} nap com"
-    qr_url = _vietqr_url(cfg.bank_id, cfg.bank_account, cfg.bank_account_name, abs(balance), transfer_info)
+    qr_url = _vietqr_url(account["bank_code"], account["account_number"], account["account_name"],
+                         abs(balance), transfer_info)
 
     return f"""
     <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#1a1a2e;color:#f0f0f5;padding:32px;border-radius:16px">
@@ -129,18 +136,18 @@ def _debt_payment_html(full_name: str, balance: int, frontend_url: str, intro: s
 
         <!-- QR code centered -->
         <div style="text-align:center;margin-bottom:16px">
-          <img src="{qr_url}" alt="QR chuyển khoản"
+          <img src="{escape(qr_url)}" alt="QR chuyển khoản"
                style="width:200px;height:200px;border-radius:12px;border:4px solid #fff;background:#fff" />
           <p style="color:#a0a0b8;font-size:12px;margin:6px 0 0">Quét bằng app ngân hàng bất kỳ</p>
         </div>
 
         <!-- Bank details -->
-        <table style="width:100%;border-collapse:collapse;font-size:14px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px">
-          <tr><td style="color:#a0a0b8;padding:5px 0;width:130px">Ngân hàng</td><td style="font-weight:600">Vikki Digital Bank</td></tr>
-          <tr><td style="color:#a0a0b8;padding:5px 0">Chủ tài khoản</td><td style="font-weight:600">{cfg.bank_account_name}</td></tr>
-          <tr><td style="color:#a0a0b8;padding:5px 0">Số tài khoản</td><td style="font-weight:700;font-size:1.1em;letter-spacing:1.5px;color:#ffe66d">{cfg.bank_account}</td></tr>
+        <table style="width:100%;border-collapse:collapse;font-size:14px;color:#f0f0f5;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px">
+          <tr><td style="color:#a0a0b8;padding:5px 0;width:130px">Ngân hàng</td><td style="font-weight:600">{escape(account["bank_name"])}</td></tr>
+          <tr><td style="color:#a0a0b8;padding:5px 0">Chủ tài khoản</td><td style="font-weight:600">{escape(account["account_name"])}</td></tr>
+          <tr><td style="color:#a0a0b8;padding:5px 0">Số tài khoản</td><td style="font-weight:700;font-size:1.1em;letter-spacing:1.5px;color:#ffe66d">{escape(account["account_number"])}</td></tr>
           <tr><td style="color:#a0a0b8;padding:5px 0">Số tiền gợi ý</td><td style="font-weight:700;color:#ff8c42">{abs(balance) * 1000:,} đ</td></tr>
-          <tr><td style="color:#a0a0b8;padding:5px 0">Nội dung CK</td><td style="font-weight:600">{transfer_info}</td></tr>
+          <tr><td style="color:#a0a0b8;padding:5px 0">Nội dung CK</td><td style="font-weight:600">{escape(transfer_info)}</td></tr>
         </table>
       </div>
 

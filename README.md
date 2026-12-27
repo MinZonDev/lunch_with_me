@@ -36,6 +36,7 @@ Hệ thống đặt cơm trưa nội bộ cho nhóm — tự chọn món, chia t
 - Import lịch sử qua file Excel
 - Nhắc nhở tự động qua email (chưa chọn món, sắp hết deadline, số dư thấp)
 - Blacklist người nợ: khoá đặt cơm (kể cả người được ủy quyền), gửi email kèm QR thanh toán; tự gỡ khi số dư không còn âm
+- Lưu mã QR ngân hàng của nhiều người và chọn 1 QR để gửi trong mail nhắc nợ (Nhắc Nợ → Mã QR)
 - Gửi sao kê tháng qua email
 
 ---
@@ -183,6 +184,7 @@ Tài khoản admin mặc định sau khi chạy `seed.py`:
 | `deposits` | Giao dịch nạp tiền và khoản chi ngoài |
 | `restaurants` | Danh sách quán ăn |
 | `reviews` | Review món ăn |
+| `bank_qrs` | Tài khoản ngân hàng (VietQR) đã lưu để gửi trong mail nhắc nợ |
 | `password_reset_tokens` | Token đặt lại mật khẩu (hết hạn sau 1 giờ) |
 | `_counters` | Bộ đếm ID tự tăng (transactional) |
 

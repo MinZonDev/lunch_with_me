@@ -178,6 +178,14 @@ export const remindersAPI = {
   saveSettings: (data) => fetchAPI('/api/reminders/settings', { method: 'PUT', body: JSON.stringify(data) }),
 };
 
+// ============== Bank QRs ==============
+export const bankQRsAPI = {
+  list: () => fetchAPI('/api/bank-qrs'),
+  create: (data) => fetchAPI('/api/bank-qrs', { method: 'POST', body: JSON.stringify(data) }),
+  select: (id) => fetchAPI('/api/bank-qrs/selected', { method: 'PUT', body: JSON.stringify({ id }) }),
+  delete: (id) => fetchAPI(`/api/bank-qrs/${id}`, { method: 'DELETE' }),
+};
+
 // ============== Blacklist ==============
 export const blacklistAPI = {
   me: () => fetchAPI('/api/blacklist/me'),

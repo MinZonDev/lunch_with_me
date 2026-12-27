@@ -6,11 +6,11 @@ const BANK = {
   bankName: process.env.NEXT_PUBLIC_BANK_NAME || 'Vikki Digital Bank',
 };
 
-export function vietQRUrl(amount = 0, info = '') {
-  const params = new URLSearchParams({ accountName: BANK.name });
+export function vietQRUrl(amount = 0, info = '', bank = BANK) {
+  const params = new URLSearchParams({ accountName: bank.name });
   if (amount > 0) params.set('amount', String(amount * 1000));
   if (info) params.set('addInfo', info);
-  return `https://img.vietqr.io/image/${BANK.id}-${BANK.account}-compact2.png?${params}`;
+  return `https://img.vietqr.io/image/${bank.id}-${bank.account}-compact2.png?${params}`;
 }
 
 export default function BankQR({ amount = 0, info = '' }) {

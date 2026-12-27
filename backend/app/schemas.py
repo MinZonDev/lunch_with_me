@@ -506,6 +506,28 @@ class WithdrawalResponse(BaseModel):
     processed_at: Optional[datetime] = None
 
 
+# ============== Bank QR Schemas ==============
+
+class BankQRCreate(BaseModel):
+    bank_code: str = Field(..., pattern=r"^[0-9A-Za-z]{2,20}$", description="Mã ngân hàng VietQR, VD: VCB")
+    bank_name: str = Field(..., min_length=1, max_length=100)
+    account_number: str = Field(..., pattern=r"^[0-9A-Za-z]{4,30}$")
+    account_name: str = Field(..., min_length=1, max_length=100)
+
+
+class BankQRSelection(BaseModel):
+    id: int
+
+
+class BankQRResponse(BaseModel):
+    id: int  # 0 = tài khoản mặc định (cấu hình qua env)
+    bank_code: str
+    bank_name: str
+    account_number: str
+    account_name: str
+    selected: bool
+
+
 # ============== Random dish Schemas ==============
 
 class RandomSettingsUpdate(BaseModel):

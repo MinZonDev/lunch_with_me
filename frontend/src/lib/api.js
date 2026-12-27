@@ -183,6 +183,7 @@ export const bankQRsAPI = {
   list: () => fetchAPI('/api/bank-qrs'),
   create: (data) => fetchAPI('/api/bank-qrs', { method: 'POST', body: JSON.stringify(data) }),
   select: (id) => fetchAPI('/api/bank-qrs/selected', { method: 'PUT', body: JSON.stringify({ id }) }),
+  update: (id, data) => fetchAPI(`/api/bank-qrs/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id) => fetchAPI(`/api/bank-qrs/${id}`, { method: 'DELETE' }),
 };
 

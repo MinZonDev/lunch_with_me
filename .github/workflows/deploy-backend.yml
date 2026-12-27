@@ -1,4 +1,5 @@
-# Deploy backend lên Cloud Run mỗi khi push main.
+# Deploy backend lên Cloud Run sau khi workflow CI của lần push main đã pass.
+# CI fail thì không deploy. Chạy tay (Run workflow) thì deploy ngay, không chờ CI.
 #
 # Job bị SKIP (không fail) cho tới khi cấu hình xong trên GitHub repo:
 #   Settings → Secrets and variables → Actions
@@ -20,7 +21,9 @@
 name: Deploy backend (Cloud Run)
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI] # phải khớp `name:` trong ci.yml
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -32,9 +35,17 @@ jobs:
   deploy:
     name: Deploy to Cloud Run
     runs-on: ubuntu-latest
-    if: vars.DEPLOY_CLOUD_RUN == 'true'
+    # Kiểm tra event == 'push' để PR từ nhánh main của fork không kích hoạt deploy.
+    if: >-
+      vars.DEPLOY_CLOUD_RUN == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'))
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Deploy đúng commit mà CI vừa test, không phải commit mới nhất của main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: google-github-actions/auth@v2
         with:

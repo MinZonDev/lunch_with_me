@@ -21,11 +21,16 @@ def list_bank_qrs(db=Depends(get_db), _=Depends(get_current_admin)):
     return bank_qr.with_selection(db)
 
 
+def _reject_duplicate(db, data: BankQRCreate, ignore_id: int | None = None) -> None:
+    key = (data.bank_code.upper(), data.account_number.upper())
+    if any((a["bank_code"].upper(), a["account_number"].upper()) == key
+           for a in bank_qr.list_accounts(db) if a["id"] != ignore_id):
+        raise HTTPException(status_code=400, detail="Tài khoản này đã được lưu")
+
+
 @router.post("", response_model=list[BankQRResponse], status_code=201)
 def create_bank_qr(data: BankQRCreate, db=Depends(get_db), current_user=Depends(get_current_admin)):
-    key = (data.bank_code.upper(), data.account_number.upper())
-    if any((a["bank_code"].upper(), a["account_number"].upper()) == key for a in bank_qr.list_accounts(db)):
-        raise HTTPException(status_code=400, detail="Tài khoản này đã được lưu")
+    _reject_duplicate(db, data)
     new_id = _next_id(db, bank_qr.COLLECTION)
     db.collection(bank_qr.COLLECTION).document(str(new_id)).set({
         "id": new_id,
@@ -44,6 +49,18 @@ def select_bank_qr(data: BankQRSelection, db=Depends(get_db), current_user=Depen
         raise HTTPException(status_code=404, detail="Mã QR không tồn tại")
     bank_qr.save_selection(db, data.id)
     logger.info("Admin %s selected bank QR %d for reminders", current_user.id, data.id)
+    return bank_qr.with_selection(db)
+
+
+@router.put("/{qr_id}", response_model=list[BankQRResponse])
+def update_bank_qr(qr_id: int, data: BankQRCreate, db=Depends(get_db), current_user=Depends(get_current_admin)):
+    """Sửa thông tin mã QR đã lưu. Mã đang được gửi trong mail vẫn giữ nguyên lựa chọn."""
+    ref = db.collection(bank_qr.COLLECTION).document(str(qr_id))
+    if not ref.get().exists:
+        raise HTTPException(status_code=404, detail="Mã QR không tồn tại")
+    _reject_duplicate(db, data, ignore_id=qr_id)
+    ref.update(data.model_dump())
+    logger.info("Admin %s updated bank QR %d", current_user.id, qr_id)
     return bank_qr.with_selection(db)
 
 

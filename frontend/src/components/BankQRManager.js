@@ -1,16 +1,18 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { bankQRsAPI } from '@/lib/api';
 import { vietQRUrl } from '@/components/BankQR';
 import { FALLBACK_BANKS, loadBanks } from '@/components/Withdrawals';
 
-const EMPTY = { bank_code: '', account_number: '', account_name: '' };
+const EMPTY = { bank_code: '', bank_name: '', account_number: '', account_name: '' };
 
 // Admin: save bank QRs and pick the one that goes into the debt reminder emails.
 export default function BankQRManager({ accounts, onChange, addToast }) {
   const [banks, setBanks] = useState(FALLBACK_BANKS);
   const [form, setForm] = useState(EMPTY);
+  const [editingId, setEditingId] = useState(null); // null = adding a new one
+  const formRef = useRef(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => { loadBanks().then(setBanks); }, []);
@@ -32,24 +34,32 @@ export default function BankQRManager({ accounts, onChange, addToast }) {
 
   const select = (a) => run(() => bankQRsAPI.select(a.id), `Mail nhắc nợ sẽ gửi QR của ${a.account_name}`);
 
-  const remove = (a) => {
-    const fallback = a.selected ? ' Mail nhắc nợ sẽ quay về dùng QR mặc định.' : '';
-    if (!confirm(`Xoá mã QR của ${a.account_name}?${fallback}`)) return;
-    run(() => bankQRsAPI.delete(a.id), 'Đã xoá mã QR');
+  const resetForm = () => { setEditingId(null); setForm(EMPTY); };
+
+  const edit = (a) => {
+    setEditingId(a.id);
+    setForm({ bank_code: a.bank_code, bank_name: a.bank_name, account_number: a.account_number, account_name: a.account_name });
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
-  const add = async (e) => {
+  const remove = async (a) => {
+    const fallback = a.selected ? ' Mail nhắc nợ sẽ quay về dùng QR mặc định.' : '';
+    if (!confirm(`Xoá mã QR của ${a.account_name}?${fallback}`)) return;
+    const ok = await run(() => bankQRsAPI.delete(a.id), 'Đã xoá mã QR');
+    if (ok && editingId === a.id) resetForm();
+  };
+
+  const submit = async (e) => {
     e.preventDefault();
     if (busy) return;
     if (!form.bank_code) { addToast('Chọn ngân hàng!', 'error'); return; }
     if (!/^[0-9A-Za-z]{4,30}$/.test(form.account_number)) { addToast('Số tài khoản không hợp lệ!', 'error'); return; }
     if (!form.account_name.trim()) { addToast('Nhập tên chủ tài khoản!', 'error'); return; }
-    const ok = await run(() => bankQRsAPI.create({
-      ...form,
-      account_name: form.account_name.trim(),
-      bank_name: banks.find(b => b.code === form.bank_code)?.shortName || form.bank_code,
-    }), 'Đã lưu mã QR! Bấm "Gửi trong mail" để dùng.');
-    if (ok) setForm(EMPTY);
+    const data = { ...form, account_name: form.account_name.trim() };
+    const ok = editingId === null
+      ? await run(() => bankQRsAPI.create(data), 'Đã lưu mã QR! Bấm "Gửi trong mail" để dùng.')
+      : await run(() => bankQRsAPI.update(editingId, data), 'Đã cập nhật mã QR');
+    if (ok) resetForm();
   };
 
   return (
@@ -72,14 +82,17 @@ export default function BankQRManager({ accounts, onChange, addToast }) {
               <strong style={{ overflowWrap: 'anywhere' }}>{a.account_name}</strong>
               <span style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{a.bank_name} · {a.account_number}</span>
               {a.id === 0 && <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>QR mặc định</span>}
-              <div className="flex gap-6" style={{ marginTop: 'auto', paddingTop: 6 }}>
+              <div className="flex gap-6" style={{ marginTop: 'auto', paddingTop: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
                 <button className={`btn btn-sm ${a.selected ? 'btn-primary' : 'btn-secondary'}`}
                   aria-pressed={a.selected} disabled={busy || a.selected} onClick={() => select(a)}>
                   {a.selected ? '✅ Đang gửi' : 'Gửi trong mail'}
                 </button>
                 {a.id !== 0 && (
-                  <button className="btn btn-ghost btn-sm" style={{ color: '#ff6b6b' }}
-                    disabled={busy} onClick={() => remove(a)}>Xoá</button>
+                  <>
+                    <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => edit(a)}>Sửa</button>
+                    <button className="btn btn-ghost btn-sm" style={{ color: '#ff6b6b' }}
+                      disabled={busy} onClick={() => remove(a)}>Xoá</button>
+                  </>
                 )}
               </div>
             </div>
@@ -87,13 +100,19 @@ export default function BankQRManager({ accounts, onChange, addToast }) {
         </div>
       </div>
 
-      <form className="card" style={{ maxWidth: 480 }} onSubmit={add}>
-        <div className="card-title" style={{ marginBottom: 16 }}>➕ Thêm Mã QR</div>
+      <form ref={formRef} className="card" style={{ maxWidth: 480 }} onSubmit={submit}>
+        <div className="card-title" style={{ marginBottom: 16 }}>{editingId === null ? '➕ Thêm Mã QR' : '✏️ Sửa Mã QR'}</div>
         <div className="form-group">
           <label className="form-label" htmlFor="qr-bank">Ngân hàng</label>
           <select id="qr-bank" className="form-select" value={form.bank_code}
-            onChange={e => setForm(f => ({ ...f, bank_code: e.target.value }))}>
+            onChange={e => {
+              const code = e.target.value;
+              setForm(f => ({ ...f, bank_code: code, bank_name: banks.find(b => b.code === code)?.shortName || f.bank_name }));
+            }}>
             <option value="">— Chọn ngân hàng —</option>
+            {form.bank_code && !banks.some(b => b.code === form.bank_code) && (
+              <option value={form.bank_code}>{form.bank_name}</option>
+            )}
             {banks.map(b => <option key={b.code} value={b.code}>{b.shortName}</option>)}
           </select>
         </div>
@@ -108,9 +127,14 @@ export default function BankQRManager({ accounts, onChange, addToast }) {
             value={form.account_name}
             onChange={e => setForm(f => ({ ...f, account_name: e.target.value.toUpperCase() }))} />
         </div>
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? '⏳ Đang lưu...' : '💾 Lưu Mã QR'}
-        </button>
+        <div className="flex gap-8">
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? '⏳ Đang lưu...' : editingId === null ? '💾 Lưu Mã QR' : '💾 Lưu Thay Đổi'}
+          </button>
+          {editingId !== null && (
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={resetForm}>Hủy</button>
+          )}
+        </div>
       </form>
     </div>
   );

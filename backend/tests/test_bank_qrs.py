@@ -52,6 +52,22 @@ class TestManage:
         assert _selected(_select(client, admin, 1).json()) == [1]
         assert _selected(_select(client, admin, 0).json()) == [0]
 
+    def test_edit_keeps_selection(self, client, admin):
+        _add(client, admin)
+        _select(client, admin, 1)
+        new = {**LAN, "bank_code": "TCB", "bank_name": "Techcombank", "account_name": "NGUYEN LAN"}
+        res = client.put("/api/bank-qrs/1", headers=admin["headers"], json=new)
+        assert res.status_code == 200
+        assert res.json()[1] == {**new, "id": 1, "selected": True}
+
+    def test_edit_rejects_unknown_default_and_duplicate(self, client, admin):
+        _add(client, admin)
+        _add(client, admin, account_number="999999")
+        put = lambda qr_id, body: client.put(f"/api/bank-qrs/{qr_id}", headers=admin["headers"], json=body).status_code
+        assert put(99, LAN) == 404
+        assert put(0, LAN) == 404
+        assert put(2, LAN) == 400
+
     def test_deleting_selected_falls_back_to_default(self, client, admin):
         _add(client, admin)
         _select(client, admin, 1)
@@ -64,6 +80,7 @@ class TestManage:
         assert client.get("/api/bank-qrs", headers=h).status_code == 403
         assert client.post("/api/bank-qrs", headers=h, json=LAN).status_code == 403
         assert client.put("/api/bank-qrs/selected", headers=h, json={"id": 0}).status_code == 403
+        assert client.put("/api/bank-qrs/1", headers=h, json=LAN).status_code == 403
         assert client.delete("/api/bank-qrs/1", headers=h).status_code == 403
 
 

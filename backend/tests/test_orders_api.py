@@ -269,6 +269,23 @@ class TestOrderListPagination:
                           params={"start_date": "2026-07-02", "end_date": "2026-07-03"}).json()
         assert [o["order_date"] for o in body["items"]] == ["2026-07-03", "2026-07-02"]
 
+    def test_status_filter_paginates_over_matches_only(self, client, admin):
+        ids = self._seed_orders(client, admin, 6)
+        for oid in (ids[0], ids[2], ids[4]):
+            assert client.post(f"/api/orders/{oid}/lock", headers=admin["headers"]).status_code == 200
+
+        def get(**params):
+            return client.get("/api/orders", headers=admin["headers"], params=params).json()
+
+        first = get(status="locked", limit=2)
+        assert [o["id"] for o in first["items"]] == [ids[4], ids[2]]
+        second = get(status="locked", limit=2, cursor=first["next_cursor"])
+        assert [o["id"] for o in second["items"]] == [ids[0]]
+        assert second["next_cursor"] is None
+        assert [o["id"] for o in get(status="open")["items"]] == [ids[5], ids[3], ids[1]]
+        assert get(status="finalized") == {"items": [], "next_cursor": None}
+        assert client.get("/api/orders", headers=admin["headers"], params={"status": "x"}).status_code == 422
+
     def test_bad_cursor_rejected(self, client, admin):
         res = client.get("/api/orders", headers=admin["headers"], params={"cursor": "garbage"})
         assert res.status_code == 400

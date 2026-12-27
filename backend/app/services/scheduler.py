@@ -155,8 +155,10 @@ def _job_debt_reminder():
         return
     webhook_url = doc.to_dict().get("teams_webhook_url", "")
 
+    from app.services.bank_qr import selected_account
     from app.services.ledger import compute_balances
 
+    account = selected_account(db)
     # Compute balances for all active users
     balances = compute_balances(db)
     users = [s.to_dict() for s in db.collection("users").where("is_active", "==", True).stream()]
@@ -171,7 +173,7 @@ def _job_debt_reminder():
         if balance < 0:
             debtors.append({"name": u.get("nickname") or u["full_name"], "balance": balance, "email": u.get("email", "")})
             if u.get("email"):
-                send_debt_reminder(u["full_name"], u["email"], balance, cfg.frontend_url)
+                send_debt_reminder(u["full_name"], u["email"], balance, cfg.frontend_url, account)
                 sent += 1
 
     send_debt_reminder_summary(debtors, cfg.frontend_url, webhook_url)

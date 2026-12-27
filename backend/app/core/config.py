@@ -28,6 +28,7 @@ class Settings:
 
     # Bank transfer info
     bank_id: str = os.getenv("BANK_ID", "VIKKI")
+    bank_name: str = os.getenv("BANK_NAME", "Vikki Digital Bank")
     bank_account: str = os.getenv("BANK_ACCOUNT", "880011988")
     bank_account_name: str = os.getenv("BANK_ACCOUNT_NAME", "PHAM MINH TRONG")
 

@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { withdrawalsAPI, formatMoney, txnMeta } from '@/lib/api';
 
 // Used when api.vietqr.io is unreachable; codes work with img.vietqr.io
-const FALLBACK_BANKS = [
+export const FALLBACK_BANKS = [
   { code: 'VCB', shortName: 'Vietcombank' },
   { code: 'TCB', shortName: 'Techcombank' },
   { code: 'MB', shortName: 'MBBank' },
@@ -26,7 +26,7 @@ const FALLBACK_BANKS = [
 ];
 
 let banksPromise = null;
-function loadBanks() {
+export function loadBanks() {
   if (!banksPromise) {
     banksPromise = fetch('https://api.vietqr.io/v2/banks')
       .then(r => r.json())

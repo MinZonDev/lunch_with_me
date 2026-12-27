@@ -63,6 +63,7 @@ def list_debtors(db=Depends(get_db), _=Depends(get_current_admin)):
 @router.post("/send")
 def send_reminder(data: SendReminderRequest, db=Depends(get_db), _=Depends(get_current_admin)):
     """Gửi nhắc nợ — 1 người hoặc hàng loạt (người nợ)."""
+    from app.services.bank_qr import selected_account
     from app.services.email_service import send_debt_reminder
     from app.services.teams_service import send_debt_reminder_summary
 
@@ -87,12 +88,13 @@ def send_reminder(data: SendReminderRequest, db=Depends(get_db), _=Depends(get_c
         )
         return {"sent": len(targets), "skipped_no_email": 0}
 
+    account = selected_account(db)
     sent, skipped = 0, 0
     for t in targets:
         if not t["email"]:
             skipped += 1
             continue
-        send_debt_reminder(t["full_name"], t["email"], t["balance"], settings.frontend_url)
+        send_debt_reminder(t["full_name"], t["email"], t["balance"], settings.frontend_url, account)
         sent += 1
 
     return {"sent": sent, "skipped_no_email": skipped}

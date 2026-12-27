@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { remindersAPI, blacklistAPI, formatMoney } from '@/lib/api';
+import { remindersAPI, blacklistAPI, bankQRsAPI, formatMoney } from '@/lib/api';
 import { useToast } from '@/components/Toast';
+import BankQRManager from '@/components/BankQRManager';
 
 const DAYS = [
   { value: 'mon', label: 'Thứ Hai' },
@@ -30,14 +31,18 @@ export default function RemindersPage() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [activeTab, setActiveTab] = useState('order');
   const [blacklist, setBlacklist] = useState([]);
+  const [bankQRs, setBankQRs] = useState([]);
   const [blacklisting, setBlacklisting] = useState(null); // member_id being added/removed
 
   const fetchAll = useCallback(async () => {
     try {
-      const [d, s, b] = await Promise.all([remindersAPI.debtors(), remindersAPI.getSettings(), blacklistAPI.list()]);
+      const [d, s, b, q] = await Promise.all([
+        remindersAPI.debtors(), remindersAPI.getSettings(), blacklistAPI.list(), bankQRsAPI.list(),
+      ]);
       setDebtors(d);
       setSettings(s);
       setBlacklist(b);
+      setBankQRs(q);
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
@@ -65,6 +70,7 @@ export default function RemindersPage() {
     }
   };
 
+  const qrName = bankQRs.find(q => q.selected)?.account_name;
   const blacklistedIds = new Set(blacklist.map(b => b.member_id));
 
   const handleBlacklist = async (d) => {
@@ -173,6 +179,9 @@ export default function RemindersPage() {
         <button className={`tab ${activeTab === 'auto' ? 'active' : ''}`} onClick={() => setActiveTab('auto')}>
           🕐 Lịch Tự Động
         </button>
+        <button className={`tab ${activeTab === 'qr' ? 'active' : ''}`} onClick={() => setActiveTab('qr')}>
+          💳 Mã QR
+        </button>
       </div>
 
       {/* Order reminder tab */}
@@ -227,6 +236,11 @@ export default function RemindersPage() {
                   </button>
                 </div>
               </div>
+
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: '0 0 16px' }}>
+                💳 Mail gửi kèm QR của <strong>{qrName}</strong> ·{' '}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveTab('qr')}>Đổi QR</button>
+              </p>
 
               {blacklist.length > 0 && (
                 <div className="card mb-16" style={{ borderLeft: '3px solid #ff6b6b' }}>
@@ -325,10 +339,18 @@ export default function RemindersPage() {
         </div>
       )}
 
+      {/* Bank QR tab */}
+      {activeTab === 'qr' && <BankQRManager accounts={bankQRs} onChange={setBankQRs} addToast={addToast} />}
+
       {/* Auto schedule tab */}
       {activeTab === 'auto' && (
         <div className="card" style={{ maxWidth: 480 }}>
           <div className="card-title" style={{ marginBottom: '20px' }}>🕐 Cài Đặt Nhắc Nợ Tự Động</div>
+
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: '0 0 16px' }}>
+            💳 Mail gửi kèm QR của <strong>{qrName}</strong> ·{' '}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveTab('qr')}>Đổi QR</button>
+          </p>
 
           <div className="form-group">
             <label className="form-label">📢 Microsoft Teams Webhook URL</label>

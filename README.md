@@ -198,7 +198,7 @@ GitHub Actions chạy trên mỗi push / pull request vào `main` (`.github/work
 | `frontend` | Node 22 · `npm ci` · `eslint` · `next build` |
 | `docker-build` | Build Docker image backend (không push) — xác nhận Dockerfile hợp lệ |
 
-**Auto-deploy backend lên Cloud Run** (`.github/workflows/deploy-backend.yml`): chạy khi push `main`, nhưng **bị skip cho tới khi cấu hình** trên GitHub → Settings → Secrets and variables → Actions:
+**Auto-deploy backend lên Cloud Run** (`.github/workflows/deploy-backend.yml`): chạy sau khi CI của lần push `main` pass (CI fail thì không deploy; bấm **Run workflow** thì deploy ngay, không chờ CI), nhưng **bị skip cho tới khi cấu hình** trên GitHub → Settings → Secrets and variables → Actions:
 
 - Variables: `DEPLOY_CLOUD_RUN=true`, `GCP_PROJECT_ID`, `GCP_REGION` (vd `asia-southeast1`), `CLOUD_RUN_SERVICE` (vd `lunch-backend`)
 - Secrets: `GCP_SA_KEY` — JSON key của service account có quyền *Cloud Run Admin*, *Cloud Build Editor*, *Service Account User*
